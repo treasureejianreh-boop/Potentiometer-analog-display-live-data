@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Analog Sensor Dashboard</title>
+<!-- controls the dashboard's appearance and layout -->
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #101827;
+      color: white;
+      margin: 0;
+      padding: 30px;
+    }
+
+    h1 {
+      text-align: center;
+    }
+
+    .dashboard {
+      max-width: 850px;
+      margin: auto;
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 15px;
+      margin-top: 25px;
+    }
+
+    .card {
+      background: #1d2a3d;
+      padding: 25px;
+      border-radius: 12px;
+    }
+
+    .value {
+      font-size: 32px;
+      font-weight: bold;
+    }
+
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+
+    button {
+      background: #3285e8;
+      color: white;
+      border: none;
+      padding: 13px 20px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      background: #526174;
+      cursor: not-allowed;
+    }
+
+    canvas {
+      background: #1d2a3d;
+      width: 100%;
+      height: 220px;
+      margin-top: 20px;
+      border-radius: 12px;
+    }
+
+    #status {
+      color: #f5c451;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="dashboard">
+
+    <h1>Analog Sensor Dashboard</h1>
+    <p>Live monitoring of Arduino sensor data</p>
+<!-- there buttons connect to the arduino and start and stop the monitoring of the sensor data -->
+    <div class="controls">
+      <button id="connectButton">Connect Arduino</button>
+      <button id="startButton" disabled>Start Monitoring</button>
+      <button id="stopButton" disabled>Stop Monitoring</button>
+    </div>
+<!-- the cards display the raw sensor reading, the percentage, the status, and the total number of samples -->
+    <div class="cards">
+
+      <div class="card">
+        <p>Raw Sensor Reading</p>
+        <div class="value" id="raw">---</div>
+      </div>
+
+      <div class="card">
+        <p>Sensor Percentage</p>
+        <div class="value" id="percentage">---%</div>
+      </div>
+
+      <div class="card">
+        <p>Sensor Status</p>
+        <div class="value" id="status">Waiting</div>
+      </div>
+
+      <div class="card">
+        <p>Total Samples</p>
+        <div class="value" id="samples">0</div>
+      </div>
+
+    </div>
+<!-- the graph displays the live sensor data in a line chart format -->
+    <h2>Live Sensor Graph</h2>
+    <canvas id="graph" width="800" height="220"></canvas>
+
+  </div>
+
+  <script>
+    const connectButton =
+      document.getElementById("connectButton");
+    const startButton = document.getElementById("startButton");
+    const stopButton = document.getElementById("stopButton");
+
+    let sampleCount = 0;
+    let readings = [];
+    let isMonitoring = false;
+    let reader = null;
+
+    connectButton.addEventListener("click", connectArduino);
+    startButton.addEventListener("click", startMonitoring);
+    stopButton.addEventListener("click", stopMonitoring);
+//the connectArduino function connects to the Arduino via the Web Serial API and starts reading data from it
+    async function connectArduino() {
+
+      try {
+        const port = await navigator.serial.requestPort();
+
+        await port.open({ baudRate: 9600 });
+
+        connectButton.textContent = "Connected";
+        connectButton.disabled = true;
+        startButton.disabled = false;
+        stopButton.disabled = false;
+
+        const decoder = new TextDecoderStream();
+        port.readable.pipeTo(decoder.writable);
+
+        reader = decoder.readable.getReader();
+        startMonitoring();
+
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+
+          if (done) break;
+
+          buffer += value;
+
+          const lines = buffer.split("\n");
+          buffer = lines.pop();
+
+          for (const line of lines) {
+            console.log("Arduino sent:", line);
+            if (isMonitoring) {
+              processData(line.trim());
+            }
+          }
+        }
+
+      } catch (error) {
+        alert("Connection error: " + error.message);
+      }
+    }
+
+    function startMonitoring() {
+      isMonitoring = true;
+      startButton.disabled = true;
+      stopButton.disabled = false;
+      document.getElementById("status").textContent = "Monitoring";
+    }
+
+    function stopMonitoring() {
+      isMonitoring = false;
+      startButton.disabled = false;
+      stopButton.disabled = true;
+      document.getElementById("status").textContent = "Stopped";
+    }
+
+//the processData function takes the raw sensor reading, percentage, and status from the Arduino's message and updates the dashboard accordingly
+    function processData(line) {
+
+      console.log("Received:", line);
+
+      // Extract the three values from Arduino's message
+      const match = line.match(
+        /Analog value:\s*(\d+)\s*\|\s*Percentage:\s*(\d+)%?\s*\|\s*Status:\s*(.+)/
+      );
+
+      if (!match) {
+        console.log("Data format not recognized:", line);
+        return;
+      }
+
+      const rawValue = Number(match[1]);
+      const percentage = Number(match[2]);
+      const status = match[3].trim();
+
+      // Update dashboard values
+      document.getElementById("raw").textContent =
+        rawValue;
+
+      document.getElementById("percentage").textContent =
+        percentage + "%";
+
+      document.getElementById("status").textContent =
+        status;
+
+      // Update sample counter
+      sampleCount++;
+
+      document.getElementById("samples").textContent =
+        sampleCount;
+
+      // Store percentage for graph
+      readings.push(percentage);
+
+      if (readings.length > 40) {
+        readings.shift();
+      }
+
+      drawGraph();
+
+      console.log("Dashboard updated successfully!");
+    }
+
+//the drawGraph function draws the live sensor data in a line chart format on the canvas element
+    function drawGraph() {
+
+      const canvas = document.getElementById("graph");
+      const ctx = canvas.getContext("2d");
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      ctx.beginPath();
+
+      readings.forEach((value, index) => {
+
+        const x = index * (canvas.width / 39);
+        const y = canvas.height - (value / 100) *
+          canvas.height;
+
+        if (index === 0) {
+          ctx.moveTo(x, y);
+        } else {
+          ctx.lineTo(x, y);
+        }
+      });
+
+      ctx.strokeStyle = "#45a7ff";
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+  </script>
+</body>
+
+</html>
